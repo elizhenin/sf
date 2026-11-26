@@ -118,6 +118,64 @@
                 for (const key in Application.database) {
                     const db_config = Application.database[key];
                     Application.DB[key] = require('knex')(db_config);
+                    //TODO fix this костыль
+                    const clickhouseDialect = require('@dnap/knex-clickhouse-dialect');
+                    if (db_config.client == clickhouseDialect) {
+                        const chKnex = Application.DB[key];
+                        const originalTableCompiler = chKnex.client.tableCompiler;
+
+                        chKnex.client.tableCompiler = function (tableBuilder) {
+                            const compiler = originalTableCompiler.call(this, tableBuilder);
+
+                            // Intercept the final array of SQL string generations 
+                            const originalToSQL = compiler.toSQL;
+                            compiler.toSQL = function () {
+                                const sqlQueries = originalToSQL.call(this);
+
+                                // Map through the generated queries and patch ClickHouse syntax discrepancies
+                                return sqlQueries.map((query) => {
+                                    if (typeof query === 'string') {
+                                        let patched = query;
+
+                                        // Fix "alter table `x` add `y` type" -> "alter table `x` add column `y` type"
+                                        // (Ensures it ignores keywords like INDEX, CONSTRAINT, etc.)
+                                        patched = patched.replace(
+                                            /(alter\s+table\s+`[^`]+`\s+add\s+)(?!column|index|statistics|projection|constraint)(`[^`]+`)/gi,
+                                            '$1column $2'
+                                        );
+
+                                        // Fix "alter table `x` drop `y`" -> "alter table `x` drop column `y`"
+                                        patched = patched.replace(
+                                            /(alter\s+table\s+`[^`]+`\s+drop\s+)(?!column|index|statistics|projection|constraint)(`[^`]+`)/gi,
+                                            '$1column $2'
+                                        );
+
+                                        return patched;
+                                    }
+
+                                    // If Knex generated an object wrapper format, patch the inner text string
+                                    if (query && typeof query.sql === 'string') {
+                                        let patchedSql = query.sql;
+
+                                        patchedSql = patchedSql.replace(
+                                            /(alter\s+table\s+`[^`]+`\s+add\s+)(?!column|index|statistics|projection|constraint)(`[^`]+`)/gi,
+                                            '$1column $2'
+                                        );
+
+                                        patchedSql = patchedSql.replace(
+                                            /(alter\s+table\s+`[^`]+`\s+drop\s+)(?!column|index|statistics|projection|constraint)(`[^`]+`)/gi,
+                                            '$1column $2'
+                                        );
+
+                                        query.sql = patchedSql;
+                                    }
+                                    return query;
+                                });
+                            };
+
+                            return compiler;
+                        };
+                    }
                 }
 
                 //start listening

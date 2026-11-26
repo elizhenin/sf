@@ -17,3 +17,4 @@ Application.lib.stream = require('stream');
 Application.lib['path-to-regexp'] = require('path-to-regexp');
 Application.lib.axios = require('axios');
 
+Application.lib.lzma = require('lzma1');
